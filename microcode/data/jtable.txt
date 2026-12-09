@@ -1,0 +1,23 @@
+# Far call / far jump targets of the 8087 microcode ROM (the "J table").
+# Same source and commit as fyl2x.rom.
+# Format: "J<n> ADDRESS".
+J4 83
+J6 122
+J2 232
+J11 299
+J16 318
+J1 359
+J17 380
+J15 396
+J3 410
+J8 439
+J20 522
+J10 534
+J9 655
+J18 779
+J21 801
+J14 859
+J19 868
+J13 1446
+J5 1484
+J12 1572
