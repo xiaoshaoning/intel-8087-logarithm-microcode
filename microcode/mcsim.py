@@ -515,7 +515,10 @@ class Machine:
         dp = self.dp
         if body.endswith("loop"):
             return self.do_div_loop()
-        if "->" in body:                       # "adder: ..., sign -> sumReg2"
+        if "->" in body and body.rsplit("->", 1)[1].strip().startswith("sumReg"):
+            # "adder: ..., sign -> sumReg2": the adder's GRS save ports.  Only
+            # those -- an option like "adder: zero + Breg cin=0, 1 -> bit63"
+            # also contains an arrow and must fall through to the option parser.
             dst = body.rsplit("->", 1)[1].strip()
             dp.set(dst, dp.r["sumreg.sign"])
             return

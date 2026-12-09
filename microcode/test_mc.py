@@ -54,13 +54,15 @@ def run(dp_setup, entry, steps=6000, stop_at=None):
 def check_assembly():
     prog = mcasm.load()
     dangling, external = mcasm.audit(prog)
-    check("assembly: 239 instructions parse", len(prog.insns) == 239,
+    check("assembly: 251 instructions parse", len(prog.insns) == 251,
           f"{len(prog.insns)} insns")
-    check("assembly: 5 labels resolve", len(prog.labels) == 5,
+    check("assembly: 6 labels resolve", len(prog.labels) == 6,
           ", ".join(sorted(prog.labels)))
     check("assembly: 2 jumps to an undefined label", len(dangling) == 2,
           ", ".join(text for _, text in dangling))
-    check("assembly: 5 subroutines missing from the article", len(external) == 5,
+    # CREATE_DENORM is no longer missing: J20 is transcribed in
+    # listings/create_denorm.mc from the Opcode Collective's decode.
+    check("assembly: 4 subroutines missing from the article", len(external) == 4,
           ", ".join(sorted(external)))
 
 
