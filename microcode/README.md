@@ -1569,3 +1569,24 @@ The next step is therefore to read `#1414`-`#1445` as a unit: the exponent
 adjustment (`#1416`-`#1420`) plus the `#1445` move, and find where the binade and
 the correction should meet with opposite signs.  That is a reading task on twelve
 instructions, not another parameter to try.
+
+## How to verify this yourself
+
+```
+cd microcode
+python3 test_mc.py        -> 61/61 checks passed
+python3 romcheck.py       -> 204 ROM words, 170 compared, 0 discrepancies
+python3 qtable_search.py  -> convention sweep; 0 exact matches (it is a probe)
+python3 threshold_probe.py-> the carry threshold the published bits require
+```
+
+`test_mc.py` is the contract: it asserts exact powers of two, Kahan's published
+quadratic bits, the datapath against FPTAN, the shift-count semantics, and
+twelve logarithms (0.01 to 100) to 1e-4 against exact `log2`.  If any of those
+fail, the model has regressed.  `romcheck.py` is independent of the model: it
+decodes the chip's own ROM words in `data/` and re-derives every instruction of
+the logarithm.
+
+Nothing here needs network access, and no generated file is required beyond
+`data/fyl2x.rom` and `data/jtable.txt`, which are committed.
+
