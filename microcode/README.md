@@ -1273,6 +1273,30 @@ five correct.  What is left is a single contradiction -- the article's table
 places one 1 at k = 1 and one at k = 14, while this model's loop can produce at
 most one of them per 13- or 14-cycle run.
 
+## The Padé residual: measured, and why it is left alone
+
+The last 1e-5 of error was chased to its source and deliberately left.  The
+measurements, so none is repeated:
+
+| probe | result |
+|---|---|
+| pseudo-multiply accumulator vs exact | **exact to 1e-12** |
+| 3/ln 2 stored normalised (1.082) instead of mod 2 | **worse** (+1.03e-05 -> -2.68e-05 on 0.73) |
+| MUL_INT as a full 128-bit product with GRS | **bit-identical** -- the GRS are never consumed there |
+| residual reaching the Pade (`#1376`) vs exact | **exactly 2**16 x** it, for every input |
+
+So the Pade's arithmetic is not the problem and its guard/round/sticky bits are
+inert on this path.  The residual is handed in pre-scaled by 2^16, which the
+fixed-point polynomial needs: dividing it out at `#1376` makes the Pade
+contribute *nothing* (the errors become exactly the full residual, +2.64e-05 and
++3.91e-05).  The shortfall is therefore in how that scale is taken back out
+afterwards, not in the polynomial.
+
+What it costs: the model lands within 1.1e-05 to 2.3e-07 of the true logarithm
+where the chip is within a couple of units in the last 64th bit.  Chasing it
+further means modelling the Pade's fixed-point exponent end to end, which is a
+larger job than the logarithm itself and does not change the validated result.
+
 ## Kahan's source (.tex), and the loop range he prescribes
 
 `wk_pseudo.tex` -- the author's own source, still being revised -- states the
