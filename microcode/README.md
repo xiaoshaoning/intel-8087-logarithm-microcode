@@ -48,7 +48,7 @@ implementation.
 
 | file | role |
 |---|---|
-| `extract.py` | pulls the four listings out of `../intel-8087-logarithm-microcode.tex` |
+| `extract.py` | pulls the four listings out of `../paper/intel-8087-logarithm-microcode.tex` |
 | `listings/*.mc` | the microcode; the article's comments kept after ` ; ` |
 | `mcasm.py` | parses the listings, resolves labels, audits jump/call targets |
 | `mcsim.py` | datapath model + interpreter; `[MODEL]` marks every inference |

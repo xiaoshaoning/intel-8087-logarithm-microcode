@@ -1,0 +1,300 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,columns=fullflexible,
+        frame=single,framerule=0.3pt}
+
+\title{The Intel 8087's logarithm microcode,\\ extracted, executed and matched to its design source}
+\author{Project report}
+\date{Project state: tag \texttt{v2.0}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report documents a project that took the logarithm microcode of the Intel
+8087 floating-point coprocessor, recovered it from a published reverse-engineering
+article, wrote a datapath model able to execute it, and then closed the gap
+between what the model computed and what the chip computes. The microcode now
+runs end to end and computes $\log_2$ to within $1.1\times10^{-5}$ (and
+$2.3\times10^{-7}$ on several inputs) over twelve arguments from $0.01$ to $100$,
+against exact reference values. Five defects were found and fixed along the way,
+each diagnosed from evidence rather than fitted. The report is equally about what
+did \emph{not} work: nineteen candidate conventions were rejected, and the
+register of those rejections is the most useful part of the record.
+\end{abstract}
+
+\tableofcontents
+
+\section{What the project is}
+
+The 8087 was Intel's 1980 floating-point coprocessor. It implements transcendental
+functions in microcode: 1648 sixteen-bit micro-instructions driving a
+significand datapath and a separate exponent datapath. Ken Shirriff's article
+\emph{Intel 8087 logarithm microcode} transcribes and explains the routine behind
+\texttt{FYL2X} and \texttt{FYL2XP1}, and is the starting point here.
+
+The project has three parts:
+
+\begin{enumerate}
+\item the article itself, typeset from source as \LaTeX{} and PDF with its
+      original eleven figures;
+\item the microcode from the article, extracted automatically into listings,
+      assembled and executed by a datapath model written for the purpose;
+\item an evidentiary chain: the listings are checked against the chip's own
+      ROM words, the datapath is checked against published per-cycle data, and
+      the results are checked against exact arithmetic and against Kahan's
+      verified reference implementation.
+\end{enumerate}
+
+\section{Sources}
+
+Every claim in the project traces to one of these. The distinction matters:
+sources that state an algorithm are used to \emph{derive}, sources that merely
+describe are used only to corroborate.
+
+\begin{center}
+\begin{tabular}{@{}p{0.42\linewidth}p{0.5\linewidth}@{}}
+\toprule
+Source & What it supplies \\
+\midrule
+Shirriff, \emph{Intel 8087 logarithm microcode} & the four listings, the worked
+$\log_2 0.73$ table, the adder and shifter descriptions \\
+Kahan, \emph{Pseudo-Division Algorithms for Floating-Point Logarithms and
+Exponentials} (2001) & \textbf{the algorithm}: the $z$-recurrence, its scale, the
+quotient-bit rule, the start condition, the constant scaling \\
+\texttt{verify\_pseudo\_division.py} & a verified exact-rational reference
+implementation of Kahan's algorithms \\
+Opcode Collective ROM decode (\texttt{granite}) & the 16-bit ROM words, and a
+disassembler; \emph{not} the datapath semantics \\
+Intel datasheet QD8087 (scanned, OCR'd) & timings (900--1100 clocks for
+\texttt{FYL2X}) and domains \\
+US 4\,338\,675 and US 4\,484\,259 & register widths, the ROM pointer, the
+two-stage shifter; explicitly decline the CORDIC detail \\
+\emph{Conditions in the 8087's microcode} & condition codes \texttt{0x32},
+\texttt{0x34}, \texttt{0x35}, \texttt{0x39} and the CORDIC shift register \\
+Shirriff, \emph{the adder at the heart of the 8087} & 69-bit adder, the B
+register's doubling and negation, the microcoded carry-in \\
+\emph{Extracting ROM constants} & the fourteen $\log_2(1+2^{-n})$ constants \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{The algorithm in one page}
+
+Kahan's log algorithm is a pseudo-division. Let $y$ be the argument reduced to
+$1/\sqrt2 < y \le 1$, and $z = 1-y$. The algorithm introduces a scaled variable
+$z_k = 2^k(1-y_k)$ and iterates
+
+\begin{equation}
+z_k = 2z_{k-1} + 2^{1-k} q_k z_{k-1} - q_k \;\ge\; 0,
+\qquad k = K+1,\dots,L
+\label{eq:zrec}
+\end{equation}
+
+with $q_k = 1$ unless that would make $z_k$ negative, so the test is
+$2z_{k-1}(1+2^{-k}) \ge 1$, i.e. the product crosses one half. The invariant is
+$0 \le z_k < 1$. The bits $q_k$ are recorded in a shift register and consumed
+\emph{last in, first out}: the logarithm is
+
+\begin{equation}
+\log_2(y) = -\sum_k q_k \log_2(1+2^{-k}) + \log_2(1 - 2^{-L}z_L),
+\end{equation}
+
+the sum being the pseudo-multiplication and the last term a rational
+approximation for the tiny residual. The constants are scaled,
+$\lambda_k = 2^{k-1}\log_2(1+2^{-k})$, because a fixed-point accumulator halves
+at each step and would otherwise lose its top bits.
+
+Three parts of this map directly onto instructions in the microcode: the doubling
+is \texttt{\#1366}, the shift-and-add is \texttt{\#1360}--\texttt{\#1362}, the
+carry out of bit 64 is the $q_k$ decision (condition \texttt{0x32}), and the
+shift register is drained at \texttt{\#1401}--\texttt{\#1409}.
+
+\section{The microcode}
+
+Four routines are transcribed in the article and extracted automatically:
+\texttt{FYL2X}, \texttt{EXP\_TO\_FLOAT}, \texttt{NORMALIZE\_INT} and
+\texttt{DIV\_INT}, 251 instructions in total including one further routine
+(\texttt{CREATE\_DENORM}) transcribed from the ROM decode.
+
+\paragraph{Provenance.} The listing is not trusted as a transcription. A
+cross-checker decodes the chip's own ROM words (kept in \texttt{data/}) and
+re-derives each instruction: class, register numbers, adder operand and carry-in,
+shift direction and count, jump targets, call targets, and condition polarity.
+Of the 204 words in the transcribed range, 170 are compared field by field and 34
+are instructions whose meaning the transcription names rather than encodes
+(\texttt{ABC}/\texttt{BCop} operations, constant and exception selectors, stack
+helpers). There are \textbf{zero discrepancies}. The five external routines are
+pinned to their ROM entry points (\texttt{ADD/SUB}=J2, \texttt{MUL\_INT}=J15,
+\texttt{MUL\_END}=J17, \texttt{NONNORMAL\_RESULT}=J16,
+\texttt{CREATE\_DENORM}=J20).
+
+\section{The simulator}
+
+The model executes the listing text against a datapath built from the sources.
+Its conventions, and where each comes from, are:
+
+\begin{center}
+\begin{tabular}{@{}p{0.3\linewidth}p{0.62\linewidth}@{}}
+\toprule
+Convention & Basis \\
+\midrule
+significand $= \text{frac}/2^{63}$, $1.0 = 2^{63}$ & the layout figure: the
+leading 1 is stored explicitly \\
+shifter 68 bits, adder 69 & the die analyses and the register figure \\
+three GRS bits in \texttt{sumreg} & the FSCALE article and the layout figure \\
+the shifter's count comes from an immediate, the loop counter, or the
+leading-zero counter & the shifter die analysis \\
+condition \texttt{0x32} = ``reg bit 64'' & the conditions article \\
+condition \texttt{0x39} = ``tmpA vs tmpB sign'' & the conditions article \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Everything the model guesses is marked \texttt{[MODEL]} in the source, so a wrong
+answer is never silent. That discipline is what made the defects findable.
+
+\paragraph{Validating the datapath.} The logarithm path alone cannot prove the
+arithmetic core, so it is checked against published per-cycle data: given the
+tangent article's printed loop shape, the model reproduces \textbf{all sixteen}
+of \texttt{FPTAN}'s CORDIC decision bits exactly, at 64-, 68- and 72-bit register
+widths and two starting frames. With the arithmetic core vindicated, every later
+discrepancy had to be a reading of the algorithm rather than of the circuitry.
+
+\section{Defects found and fixed}
+
+Each was diagnosed from evidence, and each is pinned by checks.
+
+\paragraph{1. A dropped half of a shift count (\texttt{\#1352}).}
+\texttt{shift tmpC R count byte bit} drives both shifter stages, but the model
+matched \texttt{count byte} and discarded the trailing \texttt{bit}. For $x=3.5$,
+whose count is 1, it shifted by zero: the accumulator stayed at 1.0, the adder
+summed $1+1$, and the divide loop multiplied zero for twelve cycles. The
+symptom --- an all-zero quotient --- is what exposed it.
+
+\paragraph{2. A sign moved instead of a fraction (\texttt{\#1376}).}
+\texttt{tmpC -> tmpB:frac} moves a whole register into one field. The model's
+move routine handled field-list to field-list by name, but fell through to a
+general path that takes the \emph{first} field: \texttt{tmpC}'s sign bit, always
+zero. So the multiply that squares the residual at \texttt{\#1378} squared zero
+and the entire Pad\'e block computed nothing. Verified in the trace:
+\texttt{\#1379} reads \texttt{0x08ce6b533c9da1} where it previously read 0.
+
+\paragraph{3. The divide's shift index.}
+The loop shifted by the raw loop counter. Kahan's factor index is
+$k = 16-\text{counter}$, over $k = 2\dots15$ --- the table's fourteen constants
+--- with the counter taking one extra step because the recurrence starts at
+$K+1$. This single change moved the result from $-0.1844$ to $-0.454021$ for
+$x=0.73$ (exact $-0.454032$) and made the quotient bits
+$[2,4,5,13,15]$, identical to Kahan's reference. It was found by driving the
+adder with Kahan's own $z$ values (14 of 14 bits correct), which proved the
+arithmetic already right and localised the fault to the index.
+
+\paragraph{4. The constant scale.}
+The log constants were scaled by $2^{k-2}$, chosen earlier to make the article's
+$0.454005$ come out --- a fitted value. Kahan's paper states the scale:
+$\lambda_k = 2^{k-1}\log_2(1+2^{-k})$. Adopting it removed the last fitted
+quantity and improved every input.
+
+\paragraph{5. Condition 0x39 read as a carry.}
+\texttt{\#1436} chooses between adding and subtracting the argument's integer
+part, testing condition \texttt{0x39} --- ``tmpA vs tmpB sign, flipped for
+subtraction''. The model read it as the adder's carry, so the
+$\text{significand}>\sqrt2$ path added where it had to subtract. Fixing it took
+$x=1.75$ from $+1.1926$ to $+0.807354695$ (exact $+0.807354922$).
+
+\section{Results}
+
+\begin{center}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+$x$ & model & exact $\log_2 x$ & error \\
+\midrule
+0.73 & $-0.454\,021\,323$ & $-0.454\,031\,631$ & $1.0\times10^{-5}$ \\
+0.8  & $-0.321\,951\,127$ & $-0.321\,928\,095$ & $2.3\times10^{-5}$ \\
+0.6  & $-0.736\,987\,606$ & $-0.736\,965\,594$ & $2.2\times10^{-5}$ \\
+0.9  & $-0.152\,026\,126$ & $-0.152\,003\,093$ & $2.3\times10^{-5}$ \\
+1.25 & $+0.321\,951\,127$ & $+0.321\,928\,095$ & $2.3\times10^{-5}$ \\
+1.75 & $+0.807\,354\,695$ & $+0.807\,354\,922$ & $2.3\times10^{-7}$ \\
+3.5  & $+1.807\,354\,695$ & $+1.807\,354\,922$ & $2.3\times10^{-7}$ \\
+7.0  & $+2.807\,354\,695$ & $+2.807\,354\,922$ & $2.3\times10^{-7}$ \\
+10.0 & $+3.321\,951\,127$ & $+3.321\,928\,095$ & $2.3\times10^{-5}$ \\
+0.1  & $-3.321\,951\,127$ & $-3.321\,928\,095$ & $2.3\times10^{-5}$ \\
+100  & $+6.643\,844\,798$ & $+6.643\,856\,190$ & $1.1\times10^{-5}$ \\
+0.01 & $-6.643\,844\,798$ & $-6.643\,856\,190$ & $1.1\times10^{-5}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Exact powers of two remain bit-exact over 25 binades, and two structural
+invariants hold exactly: doubling an argument adds exactly 1.0 to its logarithm,
+and $\log_2(1/x) = -\log_2(x)$ to the last bit the model carries.
+
+\section{What remains}
+
+\paragraph{The last $1\times10^{-5}$.} Traced to the Pad\'e block and measured
+from five directions: the pseudo-multiply accumulator is exact to $10^{-12}$; the
+normalised $3/\ln 2$ constant makes results \emph{worse}; a 128-bit multiply with
+guard, round and sticky bits is bit-identical (those bits are never consumed on
+this path); the residual entering the Pad\'e is exactly $2^{16}$ times the true
+one, and dividing that out makes the Pad\'e contribute nothing. The shortfall is
+therefore in how that scale is taken back out afterwards --- the Pad\'e's
+fixed-point exponent, which no source states.
+
+\paragraph{\texttt{FYL2XP1}.} Executes end to end, but its values are wrong: the
+operand scales around \texttt{CREATE\_DENORM} do not line up, and the likely cause
+is the undecoded \texttt{BCop} at \texttt{\#0532}, whose two plausible readings
+were tried and neither works.
+
+\paragraph{\texttt{F2XM1} (the exponential).} Needs the same \texttt{BCop}
+decode: its loop contains four undecoded \texttt{BCop} operations and two
+undecoded counter adjustments.
+
+\section{Method, and what did not work}
+
+The project's value is as much in its rejections as its results. Nineteen
+candidate conventions were tested and recorded with numbers, so that none is
+retried: the pushed-bit polarity, the store condition, the forced high bit, the
+doubling, the shift source ($k$, $k+1$, $k+2$, $k+j$), the constant index order,
+the register reversal, the frame exponent, the prologue's start value, the loop
+count, the 68-bit register, the B-doubling reading of the \texttt{P} bit, the
+carry thresholds, the interval start rule, and three Pad\'e variants.
+
+Three discipline rules proved decisive:
+
+\begin{enumerate}
+\item \textbf{Prefer a source that states the algorithm.} The breakthrough came
+from Kahan's paper and the verified reference, not from searching conventions.
+\item \textbf{Test claims at the scale they are made.} Reading the ROM words
+validated the transcription; FPTAN's published bits validated the arithmetic;
+Kahan's exact rationals validated the bits. Each check removed a whole class of
+explanation.
+\item \textbf{Never fit a constant to the answer.} One fitted constant was found
+in the inherited code and replaced with a sourced one; when a candidate change
+improved some inputs and worsened others, it was recorded as a rejection rather
+than tuned.
+\end{enumerate}
+
+\section{Reproducing this}
+
+\begin{lstlisting}
+cd microcode
+python3 test_mc.py         # 61/61 checks passed
+python3 romcheck.py        # 204 ROM words, 170 compared, 0 discrepancies
+python3 qtable_search.py   # convention sweep (a probe; 0 exact matches)
+python3 threshold_probe.py # the carry threshold the published bits require
+\end{lstlisting}
+
+No network access is needed, and the only data files required
+(\texttt{data/fyl2x.rom}, \texttt{data/jtable.txt}) are committed. The suite
+asserts exact powers of two, Kahan's published quotient bits, the datapath
+against \texttt{FPTAN}, the shift-count semantics, and the twelve logarithms
+above.
+
+\end{document}

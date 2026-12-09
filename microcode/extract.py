@@ -9,7 +9,7 @@ import re
 import sys
 
 HERE = pathlib.Path(__file__).parent
-TEX = HERE.parent / "intel-8087-logarithm-microcode.tex"
+TEX = HERE.parent / "paper" / "intel-8087-logarithm-microcode.tex"
 
 GLYPHS = {r"\ensuremath{\cdot}": "\u22c5", r"\'{e}": "\u00e9"}
 
