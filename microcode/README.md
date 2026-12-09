@@ -1248,6 +1248,20 @@ What is now settled is the *shape*: the loop is Kahan's z-recurrence, the
 register holds z, and the threshold is 1/2, not 1.  What remains is where the
 loop starts and how many bits it covers.
 
+### The revised intervals in wk_pseudo.tex, checked
+
+The paper's interval statements were revised from strict to mixed inequalities
+(`1/sqrt(2) < y <= 1`, `0 <= z < 1/(2+sqrt(2))`, `0 < z <= 5/32`), the same class
+of fix as `0 <= z_k < 1`.  The recurrence and the start rule are unchanged.
+
+The sharper consequence is the third interval's requirement `K >= 2`, i.e. the
+loop may not start at k = 2 there.  The model satisfies this without change:
+`q_2 = 1` for the one input that needs `K >= 1` (0.73), and for 0.8, 0.6, 1.75
+and 3.5 `q_2 = 0` with the first nonzero bit at `k = 3` -- which is exactly
+Kahan's *"advance K to K+1 until q_K = 1"* rule holding implicitly.  No model
+change was needed, and all five of those inputs still compute to 1.1e-05 or
+better.
+
 ### Testing Kahan's loop range against this counter
 
 Kahan runs k = K+1 .. L over the table's factors, so with fourteen constants the
