@@ -1,0 +1,4 @@
+# Sources stay LF everywhere so a clone matches this tree byte for byte.
+* text=auto eol=lf
+*.pdf binary
+*.jpg binary
